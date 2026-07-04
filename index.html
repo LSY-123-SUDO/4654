@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>沐尘100 奥迪A3拉力涂装赛车版</title>
+    <style>
+        * { margin: 0; padding: 0; overflow: hidden; }
+        canvas { display: block; }
+        .tip {
+            position: absolute;
+            top: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            background: rgba(0,0,0,0.5);
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-size: 16px;
+            text-align: center;
+            line-height: 1.6;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div class="tip">
+        W/↑ 前进  S/↓ 后退  A/← D/→ 转向  E 超增压<br>
+        北线砂石 | 南线柏油 → 直通终点
+    </div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.158.0/three.min.js"></script>
+<script>
+function initGame(){
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87CEEB);
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.5, 12000);
+    const renderer = new THREE.WebGLRenderer({antialias: true, logarithmicDepthBuffer: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.useLegacyLights = false;
+    document.body.appendChild(renderer.domElement);
+
+    let boostParticles = [];
+    let exhaustParticles = [];
+    let dustParticles = [];
+
+    const light = new THREE.DirectionalLight(0xffffff, 1.2);
+    light.position.set(300, 800, 300);
+    scene.add(light);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+
+    const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(8000, 8000),
+        new THREE.MeshLambertMaterial({ color: 0x669e56 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.5;
+    scene.add(ground);
+
+    const trackOffset = 0.05;
+    const flatY = trackOffset;
+
+    function createForest() {
+        const treeMat = new THREE.MeshLambertMaterial({color:0x2d5a27});
+        const trunkMat = new THREE.MeshLambertMaterial({color:0x4b3621});
+        for (let i=0; i<120; i++) {
+            const x = (Math.random()>0.5 ? 1 : -1) * (1000 + Math.random()*1800);
+            const z = -Math.random() * 5500;
+            const h = 80 + Math.random()*60;
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(4,6,h*0.4), trunkMat);
+            trunk.position.set(x, h*0.2, z);
+            const leaves = new THREE.Mesh(new THREE.ConeGeometry(26, h*0.6, 8), treeMat);
+            leaves.position.set(x, h*0.7, z);
+            scene.add(trunk, leaves);
+        }
+    }
+    createForest();
+
+    const trackWidth = 80;
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const edgeMat = new THREE.MeshLambertMaterial({ color: 0xcc2222 });
+
+    const startPoints = [
+        new THREE.Vector3(0, flatY, 0),
+        new THREE.Vector3(0, flatY, -750)
+    ];
+    const southPoints = [
+        new THREE.Vector3(0, flatY, -750),
+        new THREE.Vector3(340, flatY, -1150),
+        new THREE.Vector3(-90, flatY, -1550),
+        new THREE.Vector3(300, flatY, -1950),
+        new THREE.Vector3(0, flatY, -2350)
+    ];
+    const northPoints = [
+        new THREE.Vector3(0, flatY, -750),
+        new THREE.Vector3(-340, flatY, -1150),
+        new THREE.Vector3(-480, flatY, -1550),
+        new THREE.Vector3(-300, flatY, -1950),
+        new THREE.Vector3(0, flatY, -2350)
+    ];
+    const endPoints = [
+        new THREE.Vector3(0, flatY, -2350),
+        new THREE.Vector3(0, flatY, -3100)
+    ];
+
+    function isDustZone(posZ){ return posZ < -750 && posZ > -2350; }
+
+    function buildSegment(points, isAsphalt){
+        const trackMat = new THREE.MeshLambertMaterial({ color: isAsphalt ? 0x333333 : 0x8b7355 });
+        for (let i = 0; i < points.length - 1; i++) {
+            const start = points[i];
+            const end = points[i + 1];
+            const dir = new THREE.Vector3().subVectors(end, start);
+            const len = dir.length();
+            const angle = Math.atan2(dir.z, dir.x);
+
+            const track = new THREE.Mesh(new THREE.PlaneGeometry(len, trackWidth), trackMat);
+            track.rotation.x = -Math.PI / 2;
+            track.rotation.z = -angle;
+            track.position.set((start.x+end.x)/2, (start.y+end.y)/2, (start.z+end.z)/2);
+            scene.add(track);
+
+            const currUnit = 14;
+            let curr = 0;
+            while(curr < len){
+                const seg = new THREE.Mesh(new THREE.BoxGeometry(currUnit, 0.4, 3), lineMat);
+                seg.rotation.y = -angle;
+                seg.position.copy(start).add(dir.clone().normalize().multiplyScalar(curr + currUnit/2));
+                seg.y = (start.y+end.y)/2 + 0.3;
+                scene.add(seg);
+                curr += currUnit + 10;
+            }
+
+            const lf = new THREE.Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(trackWidth/2 + 1.4);
+            const left = new THREE.Mesh(new THREE.PlaneGeometry(len, 2.8), edgeMat);
+            left.rotation.x = -Math.PI/2; left.rotation.z = -angle;
+            left.position.set((start.x+end.x)/2+lf.x, (start.y+end.y)/2 + 0.15, (start.z+end.z)/2+lf.z);
+            scene.add(left);
+
+            const rf = new THREE.Vector3(dir.z, 0, -dir.x).normalize().multiplyScalar(trackWidth/2 + 1.4);
+            const right = new THREE.Mesh(new THREE.PlaneGeometry(len, 2.8), edgeMat);
+            right.rotation.x = -Math.PI/2; right.rotation.z = -angle;
+            right.position.set((start.x+end.x)/2+rf.x, (start.y+end.y)/2 + 0.15, (start.z+end.z)/2+rf.z);
+            scene.add(right);
+        }
+    }
+
+    buildSegment(startPoints, true);
+    buildSegment(southPoints, true);
+    buildSegment(northPoints, false);
+    buildSegment(endPoints, true);
+
+    const startMark = new THREE.Mesh(new THREE.PlaneGeometry(80,100), new THREE.MeshLambertMaterial({color:0x00ff00,side:THREE.DoubleSide}));
+    startMark.rotation.x=-Math.PI/2; startMark.position.set(0,flatY+0.5,0); scene.add(startMark);
+    const endMark = new THREE.Mesh(new THREE.PlaneGeometry(80,100), new THREE.MeshLambertMaterial({color:0xff0000,side:THREE.DoubleSide}));
+    endMark.rotation.x=-Math.PI/2; endMark.position.set(0,flatY+0.5,-3100); scene.add(endMark);
+
+    function createSign(pos,color){
+        const g=new THREE.Group();
+        const b=new THREE.Mesh(new THREE.PlaneGeometry(60,30),new THREE.MeshLambertMaterial({color,side:THREE.DoubleSide}));
+        b.position.y=15;g.add(b);
+        const p=new THREE.Mesh(new THREE.CylinderGeometry(2,2,30),new THREE.MeshLambertMaterial({color:'#444'}));
+        g.add(p);
+        g.position.set(pos.x,pos.y+trackOffset,pos.z);
+        scene.add(g);
+    }
+    createSign(new THREE.Vector3(-240,0,-750),0xbb2222);
+    createSign(new THREE.Vector3(240,0,-750),0x2222bb);
+
+    function makeArrow(p,a){
+        const arr=new THREE.Mesh(new THREE.PlaneGeometry(20,10),new THREE.MeshBasicMaterial({color:'#fff',side:THREE.DoubleSide}));
+        arr.rotation.x=-Math.PI/2;arr.rotation.z=a;
+        arr.position.set(p.x,0.3+trackOffset,p.z);
+        scene.add(arr);
+    }
+    makeArrow(new THREE.Vector3(-140,0,-750),Math.PI/4);
+    makeArrow(new THREE.Vector3(140,0,-750),-Math.PI/4);
+
+    const boostGeo=new THREE.SphereGeometry(0.26,8,8);
+    const boostMat=new THREE.MeshBasicMaterial({color:0xff7700,transparent:true,opacity:0.9,blending:THREE.AdditiveBlending});
+    const exhaustGeo=new THREE.SphereGeometry(0.2,6,6);
+    const exhaustMat=new THREE.MeshBasicMaterial({color:'#ddd',transparent:true,opacity:0.6});
+    const dustGeo=new THREE.SphereGeometry(0.3,6,6);
+    const dustMat=new THREE.MeshBasicMaterial({color:'#d4b866',transparent:true,opacity:0.5});
+
+    // ========== 复刻奥迪A3拉力赛车 白红配色车身 ==========
+    const matWhite = new THREE.MeshLambertMaterial({color:0xffffff});
+    const matRed = new THREE.MeshLambertMaterial({color:0xed2624});
+    const matGray = new THREE.MeshLambertMaterial({color:0x888888});
+    const matBlack = new THREE.MeshLambertMaterial({color:0x101010});
+    const matWindow = new THREE.MeshLambertMaterial({color:0x1a1a1a});
+
+    function createCarModel(){
+        const carGroup = new THREE.Group();
+        carGroup.scale.set(1.6,1.6,1.6);
+
+        // 主车身白色基底
+        const bodyGeo = new THREE.BoxGeometry(2.0, 0.7, 4.2);
+        const bodyMain = new THREE.Mesh(bodyGeo, matWhite);
+        bodyMain.position.y = 0.7;
+        carGroup.add(bodyMain);
+
+        // 侧面红色拉花
+        const stripeLeftGeo = new THREE.BoxGeometry(0.08,0.12,2.2);
+        const stripeLeft = new THREE.Mesh(stripeLeftGeo, matRed);
+        stripeLeft.position.set(-1.02, 0.35, -0.3);
+        stripeLeft.rotation.z = 0.15;
+        carGroup.add(stripeLeft);
+
+        const stripeRightGeo = new THREE.BoxGeometry(0.08,0.12,2.2);
+        const stripeRight = new THREE.Mesh(stripeRightGeo, matRed);
+        stripeRight.position.set(1.02, 0.35, -0.3);
+        stripeRight.rotation.z = -0.15;
+        carGroup.add(stripeRight);
+
+        // 车头部件
+        const frontGeo = new THREE.BoxGeometry(1.8,0.5,1.2);
+        const frontMesh = new THREE.Mesh(frontGeo, matWhite);
+        frontMesh.position.set(0, 0.6, 2.2);
+        frontMesh.rotation.x = -0.2;
+        carGroup.add(frontMesh);
+
+        // 车头左右红色包角
+        const frontRedL = new THREE.Mesh(new THREE.BoxGeometry(0.35,0.45,0.4), matRed);
+        frontRedL.position.set(-0.72,0.42,2.35);
+        carGroup.add(frontRedL);
+        const frontRedR = new THREE.Mesh(new THREE.BoxGeometry(0.35,0.45,0.4), matRed);
+        frontRedR.position.set(0.72,0.42,2.35);
+        carGroup.add(frontRedR);
+
+        // 车尾部件
+        const rearGeo = new THREE.BoxGeometry(1.5,0.5,1.0);
+        const rearMesh = new THREE.Mesh(rearGeo, matWhite);
+        rearMesh.position.set(0,0.6,-2.0);
+        carGroup.add(rearMesh);
+
+        // 车尾中间红竖条
+        const rearStripe = new THREE.Mesh(new THREE.BoxGeometry(0.32,0.65,0.07), matRed);
+        rearStripe.position.set(-0.35,0.62,-1.95);
+        carGroup.add(rearStripe);
+
+        // 车窗
+        const windowGeo = new THREE.BoxGeometry(1.6,0.7,2.2);
+        const windowMesh = new THREE.Mesh(windowGeo, matWindow);
+        windowMesh.position.set(0,1.2,-0.1);
+        carGroup.add(windowMesh);
+
+        // 大号黑色尾翼
+        const wingGeo = new THREE.BoxGeometry(2.4,0.2,0.5);
+        const wingMesh = new THREE.Mesh(wingGeo, matBlack);
+        wingMesh.position.set(0,2.0,-2.3);
+        carGroup.add(wingMesh);
+
+        // 四个车轮
+        const wheelGeo = new THREE.CylinderGeometry(0.4,0.4,0.3,8);
+        wheelGeo.rotateZ(Math.PI/2);
+        const wheelPos = [
+            [-1.2,0.4,1.6],
+            [1.2,0.4,1.6],
+            [-1.2,0.4,-1.6],
+            [1.2,0.4,-1.6]
+        ];
+        wheelPos.forEach(pos=>{
+            const wheel = new THREE.Mesh(wheelGeo, matBlack);
+            wheel.position.set(...pos);
+            carGroup.add(wheel);
+        })
+
+        return carGroup;
+    }
+
+    class PlayerCar{
+        constructor(){
+            this.g=createCarModel();
+            this.g.position.set(0,1+trackOffset,0);
+            this.s=0;this.ms=1.8;this.bs=2.4;this.a=0.06;this.t=0.06;
+            this.b=false;this.c=3;this.kd=false;
+        }
+        spawnB(){
+            const m=new THREE.Mesh(boostGeo,boostMat.clone());
+            m.position.copy(this.g.localToWorld(new THREE.Vector3((Math.random()-0.5)*1.4,0.5,-3.2)));
+            m.userData={vz:-0.26,l:75};
+            scene.add(m);boostParticles.push(m);
+        }
+        spawnE(){
+            const m=new THREE.Mesh(exhaustGeo,exhaustMat.clone());
+            m.position.copy(this.g.localToWorld(new THREE.Vector3((Math.random()-0.5)*0.8,0.4,-2.8)));
+            m.userData={vz:-0.15,l:60};
+            scene.add(m);exhaustParticles.push(m);
+        }
+        spawnD(){
+            const m=new THREE.Mesh(dustGeo,dustMat.clone());
+            m.position.copy(this.g.localToWorld(new THREE.Vector3((Math.random()-0.5)*1,0.3,-2.5)));
+            m.userData={vz:-0.2,l:50};
+            scene.add(m);dustParticles.push(m);
+        }
+        update(k){
+            if(k.e&&!this.kd&&this.c>0){
+                this.b=true;this.c--;this.kd=true;
+            }
+            if(!k.e)this.kd=this.b=false;
+            const z=this.g.position.z;
+            const d=isDustZone(z);
+            if(this.b){
+                Math.random()>0.23&&this.spawnB();
+            }else if(Math.abs(this.s)>0.1){
+                d&&Math.random()>0.3?this.spawnD():Math.random()>0.4&&this.spawnE();
+            }
+            const m=this.b?this.bs:this.ms;
+            k.up&&(this.s+=this.a);
+            k.down&&(this.s-=this.a*0.6);
+            k.left&&(this.g.rotation.y+=this.t);
+            k.right&&(this.g.rotation.y-=this.t);
+            this.s*=0.92;
+            Math.abs(this.s)<0.01&&(this.s=0);
+            this.s=Math.max(-m*0.5,Math.min(m,this.s));
+            const dir=new THREE.Vector3(0,0,1);
+            dir.applyQuaternion(this.g.quaternion);
+            this.g.position.addScaledVector(dir,this.s);
+        }
+    }
+
+    const player = new PlayerCar();
+    scene.add(player.g);
+
+    const keys={up:0,down:0,left:0,right:0,w:0,a:0,s:0,d:0,e:0};
+    document.onkeydown=e=>{
+        const k=e.key.toLowerCase();
+        if(k==='arrowup')keys.up=1;
+        if(k==='arrowdown')keys.down=1;
+        if(k==='arrowleft')keys.left=1;
+        if(k==='arrowright')keys.right=1;
+        if(k==='w')keys.w=1;
+        if(k==='a')keys.a=1;
+        if(k==='s')keys.s=1;
+        if(k==='d')keys.d=1;
+        if(k==='e')keys.e=1;
+    };
+    document.onkeyup=e=>{
+        const k=e.key.toLowerCase();
+        if(k==='arrowup')keys.up=0;
+        if(k==='arrowdown')keys.down=0;
+        if(k==='arrowleft')keys.left=0;
+        if(k==='arrowright')keys.right=0;
+        if(k==='w')keys.w=0;
+        if(k==='a')keys.a=0;
+        if(k==='s')keys.s=0;
+        if(k==='d')keys.d=0;
+        if(k==='e')keys.e=0;
+    };
+
+    function updatePs(list){
+        for(let i=list.length-1;i>=0;i--){
+            const p=list[i];
+            p.position.z+=p.userData.vz;
+            p.userData.l--;
+            p.material.opacity=p.userData.l/75;
+            if(p.userData.l<=0){
+                scene.remove(p);
+                list.splice(i,1);
+            }
+        }
+    }
+    function updateAll(){
+        updatePs(boostParticles);
+        updatePs(exhaustParticles);
+        updatePs(dustParticles);
+    }
+
+    function animate(){
+        requestAnimationFrame(animate);
+        player.update(keys);
+        updateAll();
+        const o=new THREE.Vector3(0,12,-28);
+        o.applyQuaternion(player.g.quaternion);
+        camera.position.copy(player.g.position).add(o);
+        camera.lookAt(player.g.position.x,player.g.position.y+2,player.g.position.z);
+        renderer.render(scene,camera);
+    }
+    animate();
+
+    window.addEventListener('resize',()=>{
+        camera.aspect=innerWidth/innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+}
+initGame();
+</script>
+</body>
+</html>
